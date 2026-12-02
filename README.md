@@ -17,7 +17,7 @@ No `npm install` is required. Python 3 is used only as a small local static-file
 - **Circuit Builder:** add inputs, standard logic gates and output LEDs; connect pins, move components and test live logic.
 - **Logic Gates:** AND, OR, NOT, NAND, NOR, XOR and XNOR with live input signals, gate diagrams and truth tables.
 - **Boolean Algebra:** enter expressions with variables selected from A–Z; generate truth tables, minimized SOP/POS forms, live input controls and standard gate-level networks. One analysis is limited to 8 distinct variables (up to 256 truth-table rows) to keep the interactive display responsive.
-- **Karnaugh Maps:** 2-, 3- and 4-variable Gray-code maps using any distinct variable letters from A–Z; supports minterms, don’t-cares, SOP/POS, group coverage, equations, truth tables and generated gate-level circuits.
+- **Karnaugh Maps:** 2-, 3- and 4-variable Gray-code maps using any distinct variable letters from A–Z; supports minterms, don’t-cares, SOP/POS, Gray-code cell ordering, wrap-around implicants, exact minimum prime-implicant cover for 2–4 variables, verified equations, truth tables and generated gate-level circuits.
 - **Combinational Circuits:** half/full adders, half/full subtractors, 2:1 MUX, 1:2 DEMUX, 2:4 decoder and 2-bit comparator, with input switches, truth tables and gate networks.
 - **Latches & Flip-Flops:** SR NOR, SR NAND, gated SR, D latch, D, JK and T flip-flops; live state, hold/set/reset/toggle behavior, characteristic equations, truth tables, next-state K-maps and gate-level schematics. Edge-triggered devices sample on a manual rising-clock action.
 - **Registers & Counters:** SISO, SIPO, PISO and PIPO shift registers; binary, ring and Johnson counter clock simulations.
@@ -32,7 +32,7 @@ No `npm install` is required. Python 3 is used only as a small local static-file
 
 Boolean, K-map, combinational and sequential diagrams use standard digital logic-gate symbols (AND, OR, NOT/inverter, NAND, NOR, XOR and XNOR), actual signal wires, input/output pins and live HIGH/LOW highlighting. The generated circuit is wired from the same Boolean equations used by the truth table and state model. These are digital logic-level educational simulations, not analog SPICE, transistor-level or physical hardware models.
 
-Boolean Algebra accepts uppercase single-letter variables from A–Z and supports prime/apostrophe or `!` for NOT, adjacency or dot for AND, `+` for OR, `^` or `⊕` for XOR, and parentheses. Up to 8 distinct variables are allowed in one analysis to keep truth tables and circuit diagrams responsive. Traditional Karnaugh maps support 2–4 variables, but each variable may be named with any distinct letter A–Z.
+Boolean Algebra accepts uppercase single-letter variables from A–Z and supports prime/apostrophe or `!` for NOT, adjacency or dot for AND, `+` for OR, `^` or `⊕` for XOR, and parentheses. Up to 8 distinct variables are allowed in one analysis to keep truth tables and circuit diagrams responsive. Traditional Karnaugh maps support 2–4 variables, but each variable may be named with any distinct letter A–Z. The K-map minimizer generates prime implicants, finds an exact minimum cover for up to four variables, and checks the resulting SOP/POS expression against every non-don’t-care row before rendering it.
 
 ## CPU instruction notes
 

@@ -181,24 +181,90 @@ const SEQ_SPECS={
   'T Flip-Flop':{vars:['T','Q'],eq:'Q⁺ = T ⊕ Q',fn:v=>v.T?1-v.Q:v.Q,kind:'Positive-edge-triggered'}
 };
 function qmMinimize(minterms,dontcares,n){
-  const target=new Set(minterms),all=[...new Set([...minterms,...dontcares])];if(!minterms.length)return [];
-  let current=all.map(v=>({bits:v.toString(2).padStart(n,'0'),cover:[v]})),primes=[];
+  // Quine–McCluskey prime-implicant generation followed by an exact
+  // minimum-cover search (Petrick-style branching). The returned cubes
+  // cover every required minterm and may additionally cover don't-cares.
+  const target=[...new Set(minterms)].sort((a,b)=>a-b);
+  const dc=[...new Set(dontcares)].filter(x=>!target.includes(x)).sort((a,b)=>a-b);
+  if(!target.length)return [];
+  if(!Number.isInteger(n)||n<1||n>8)throw Error('Minimization supports 1–8 variables.');
+  const all=[...target,...dc];
+  if(all.some(x=>!Number.isInteger(x)||x<0||x>=2**n))throw Error('Minterm outside the selected variable range.');
+  let current=all.map(v=>({bits:v.toString(2).padStart(n,'0'),cover:[v]}));
+  const primeByBits=new Map();
   while(current.length){
     const used=new Set(),next=new Map();
     for(let i=0;i<current.length;i++)for(let j=i+1;j<current.length;j++){
-      const a=current[i],b=current[j];let pos=-1,diff=0,ok=true;
-      for(let k=0;k<n;k++){if(a.bits[k]!==b.bits[k]){if(a.bits[k]==='-'||b.bits[k]==='-'){ok=false;break;}pos=k;diff++;}}
-      if(ok&&diff===1){used.add(i);used.add(j);const bits=a.bits.slice(0,pos)+'-'+a.bits.slice(pos+1),cover=[...new Set([...a.cover,...b.cover])].sort((x,y)=>x-y);next.set(bits,{bits,cover});}
+      const a=current[i],b=current[j];let diff=-1,valid=true;
+      for(let k=0;k<n;k++){
+        if(a.bits[k]===b.bits[k])continue;
+        if(a.bits[k]==='-'||b.bits[k]==='-'||diff!==-1){valid=false;break;}
+        diff=k;
+      }
+      if(!valid||diff===-1)continue;
+      used.add(i);used.add(j);
+      const bits=a.bits.slice(0,diff)+'-'+a.bits.slice(diff+1);
+      const cover=[...new Set([...a.cover,...b.cover])].sort((x,y)=>x-y);
+      const previous=next.get(bits);
+      if(previous)previous.cover=[...new Set([...previous.cover,...cover])].sort((x,y)=>x-y);
+      else next.set(bits,{bits,cover});
     }
-    current.forEach((x,i)=>{if(!used.has(i))primes.push(x);});
+    current.forEach((cube,i)=>{if(!used.has(i)){
+      const old=primeByBits.get(cube.bits);
+      if(old)old.cover=[...new Set([...old.cover,...cube.cover])].sort((a,b)=>a-b);
+      else primeByBits.set(cube.bits,{bits:cube.bits,cover:[...cube.cover]});
+    }});
     current=[...next.values()];
   }
-  primes=primes.filter((p,i,arr)=>arr.findIndex(x=>x.bits===p.bits)===i);
-  const selected=[],covered=new Set();
-  for(const m of minterms){const candidates=primes.filter(p=>p.cover.includes(m));if(candidates.length===1&&!selected.includes(candidates[0]))selected.push(candidates[0]);}
-  selected.forEach(p=>p.cover.filter(m=>target.has(m)).forEach(m=>covered.add(m)));
-  while([...target].some(m=>!covered.has(m))){let best=null,bestCover=[];for(const p of primes){if(selected.includes(p))continue;const gain=p.cover.filter(m=>target.has(m)&&!covered.has(m));if(gain.length>bestCover.length){best=p;bestCover=gain;}}if(!best)break;selected.push(best);bestCover.forEach(m=>covered.add(m));}
-  return selected;
+  const primes=[...primeByBits.values()].map(p=>({...p,cover:p.cover.filter(x=>target.includes(x)||dc.includes(x))}))
+    .filter(p=>p.cover.some(x=>target.includes(x)))
+    .map(p=>({...p,required:p.cover.filter(x=>target.includes(x)),literals:[...p.bits].filter(x=>x!=='-').length}))
+    .sort((a,b)=>a.literals-b.literals||a.bits.localeCompare(b.bits));
+  const byMinterm=new Map(target.map(m=>[m,primes.filter(p=>p.required.includes(m))]));
+  if([...byMinterm.values()].some(list=>!list.length))throw Error('Unable to form a complete implicant cover for this map.');
+  let best=null;
+  const chosen=[];
+  const covered=new Set();
+  let searchNodes=0;
+  function search(){
+    if(++searchNodes>100000)return;
+    if(covered.size===target.length){
+      const candidate={cubes:[...chosen],terms:chosen.length,literals:chosen.reduce((sum,p)=>sum+p.literals,0)};
+      if(!best||candidate.terms<best.terms||(candidate.terms===best.terms&&candidate.literals<best.literals))best=candidate;
+      return;
+    }
+    if(best&&chosen.length>=best.terms)return;
+    let pick=null,options=null;
+    for(const m of target){
+      if(covered.has(m))continue;
+      const available=byMinterm.get(m).filter(p=>!chosen.includes(p));
+      if(!options||available.length<options.length){pick=m;options=available;}
+      if(options.length<=1)break;
+    }
+    if(!options||!options.length)return;
+    options.sort((a,b)=>b.required.filter(x=>!covered.has(x)).length-a.required.filter(x=>!covered.has(x)).length||a.literals-b.literals);
+    for(const cube of options){
+      const newly=cube.required.filter(x=>!covered.has(x));
+      if(!newly.length)continue;
+      chosen.push(cube);newly.forEach(x=>covered.add(x));
+      search();
+      newly.forEach(x=>covered.delete(x));chosen.pop();
+    }
+  }
+  search();
+  // For larger Boolean-algebra truth tables, cap exact-cover exploration and
+  // use a deterministic cover fallback. K-maps (2–4 variables) stay exact.
+  if(!best){
+    const fallback=[],done=new Set();
+    while(done.size<target.length){
+      const options=primes.filter(p=>!fallback.includes(p));
+      options.sort((a,b)=>b.required.filter(x=>!done.has(x)).length-a.required.filter(x=>!done.has(x)).length||a.literals-b.literals);
+      const pick=options[0];if(!pick||!pick.required.some(x=>!done.has(x)))throw Error('Could not cover all minterms; check the map inputs.');
+      fallback.push(pick);pick.required.forEach(x=>done.add(x));
+    }
+    best={cubes:fallback};
+  }
+  return best.cubes.map(p=>({bits:p.bits,cover:p.cover,required:p.required,literals:p.literals}));
 }
 function cubeText(cubes,vars){if(!cubes.length)return '0';return cubes.map(c=>{const bits=c.bits,terms=[];for(let i=0;i<bits.length;i++)if(bits[i]!=='-')terms.push(vars[i]+(bits[i]==='0'?'′':''));return terms.length?terms.join('·'):'1';}).join(' + ');}
 function sequentialRows(type){const spec=SEQ_SPECS[type],n=spec.vars.length;return Array.from({length:2**n},(_,i)=>{const vals=Object.fromEntries(spec.vars.map((v,j)=>[v,(i>>(n-j-1))&1]));return {index:i,values:vals,out:spec.fn(vals)};});}
@@ -571,7 +637,7 @@ function solveExpression(expr,form='SOP'){
  const ast=parseLogicExpression(expr),vars=varsInAst(ast);if(!vars.length)throw Error('Expression must contain at least one variable.');if(vars.length>8)throw Error('Use any variable names A–Z, with up to 8 distinct variables per truth-table analysis (maximum 256 rows).');const rows=Array.from({length:2**vars.length},(_,i)=>{const values=Object.fromEntries(vars.map((v,j)=>[v,(i>>(vars.length-j-1))&1]));return{index:i,values,out:evalLogicAst(ast,values)};}),mins=rows.filter(x=>x.out===1).map(x=>x.index),zeros=rows.filter(x=>x.out===0).map(x=>x.index);const target=form==='POS'?zeros:mins,cubes=qmMinimize(target,[],vars.length),equation=form==='POS'?cubePOS(cubes,vars):cubeText(cubes,vars);return{vars,rows,mins,zeros,cubes,equation,form,ast};}
 function booleanPage(){const b=state.boolean,r=b.result,live=r?Object.fromEntries(r.vars.map(v=>[v,b.inputs[v]??0])):{},liveOut=r?evalLogicAst(r.ast,live):0;return `${panel('Boolean expression studio','Enter expressions with any uppercase variable from A–Z. The analyzer builds a truth table, minimizes the function and draws the actual gate network.',`<div class="toolbar wrap-toolbar"><label class="field wide-field"><span>Boolean expression</span><input id="bool-expr" value="${esc(b.expr)}" placeholder="A·B + C′·D + E"></label><label class="field"><span>Minimization form</span><select id="bool-form"><option ${b.form==='SOP'?'selected':''}>SOP</option><option ${b.form==='POS'?'selected':''}>POS</option></select></label>${btn('bool-solve','Analyze expression','primary')}</div><div class="formula-box"><b>Variables:</b> A–Z (up to 8 distinct variables per analysis, 256 truth-table rows maximum). <b>Operators:</b> apostrophe (′) or ! = NOT · dot/adjacency = AND · + = OR · ^ or ⊕ = XOR · parentheses for grouping.</div><div class="quick-examples"><span>Try:</span>${['A·B + C′','P(Q + R)','W′X + YZ','A ^ B'].map(x=>`<button class="btn btn-example" data-action="bool-example" data-expression="${esc(x)}">${esc(x)}</button>`).join('')}</div>${b.error?`<div class="notice warn-notice">${esc(b.error)}</div>`:''}${r?`<div class="equation-box"><small>MINIMIZED ${r.form}</small><b>F = ${esc(r.equation)}</b><span>Variables: ${r.vars.join(', ')} · Minterms: Σm(${r.mins.join(', ')||'none'}) · Zeros: ${r.zeros.join(', ')||'none'} · Prime-implicant groups: ${r.cubes.length} · Rows: ${r.rows.length}</span></div><div class="live-logic-controls"><div><small>LIVE INPUTS · TAP TO TOGGLE</small><div class="toolbar wrap-toolbar">${r.vars.map(v=>bitButton(v,live[v],`bool-input-${v}`)).join('')}</div></div><div class="live-output-card"><small>LIVE OUTPUT</small><b class="${liveOut?'is-high':''}">F = ${liveOut}</b><span>${liveOut?'HIGH · LOGIC TRUE':'LOW · LOGIC FALSE'}</span></div></div>${panel('Gate-level implementation','A real combinational network with separate inverters and standard AND / OR / XOR gates. Signal paths and active gates update from the selected input values.',logicDiagram('Boolean function',r.vars,r.equation,'F',live))}<div class="table-scroll"><table><thead><tr>${r.vars.map(v=>`<th>${v}</th>`).join('')}<th>F</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${r.vars.map(v=>x.values[v]).join('</td><td>')}</td><td><b>${x.out}</b></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Analyze an expression to generate its minimized equation, truth table and gate-by-gate circuit.</p>'}`)} `;}
 function kmapPage(){const k=state.kmap,r=k.result,live=r?Object.fromEntries(r.vars.map(v=>[v,k.inputs[v]??0])):{},liveValue=r?evalLogicAst(parseLogicExpression(r.equation),live):0;return `${panel('Karnaugh map designer','Create 2–4 variable Gray-code maps using any distinct variable names from A–Z. Choose minterms, don’t-cares and SOP/POS; the generated circuit uses real logic-gate symbols.',`<div class="toolbar wrap-toolbar"><label class="field"><span>Variable count</span><select id="kmap-vars">${[2,3,4].map(n=>`<option value="${n}" ${k.n===n?'selected':''}>${n} variables</option>`).join('')}</select></label><label class="field"><span>Variable names (A–Z)</span><input id="kmap-labels" value="${esc(k.labels||'ABCD'.slice(0,k.n))}" maxlength="4" placeholder="ABCD"></label><label class="field wide-field"><span>Minterms (comma separated)</span><input id="kmap-minterms" value="${esc(k.minterms)}" placeholder="1, 3, 5, 7"></label><label class="field wide-field"><span>Don’t-cares (optional)</span><input id="kmap-dont" value="${esc(k.dont)}" placeholder="e.g. 0, 2"></label><label class="field"><span>Form</span><select id="kmap-form"><option ${k.form==='SOP'?'selected':''}>SOP</option><option ${k.form==='POS'?'selected':''}>POS</option></select></label>${btn('kmap-solve','Generate K-map','primary')}</div><div class="formula-box">K-map variable labels can be any distinct letters A–Z. Traditional classroom maps support 2, 3 or 4 variables; every selected variable is used consistently in cell labels, equations, truth tables and the circuit.</div>${k.error?`<div class="notice warn-notice">${esc(k.error)}</div>`:''}${r?`<div class="equation-box"><small>MINIMIZED ${r.form}</small><b>F = ${esc(r.equation)}</b><span>Variables: ${r.vars.join(', ')} · Groups: ${r.cubes.length} · Minterms: Σm(${r.mins.join(', ')||'none'}) · Don’t-cares: ${r.dont.join(', ')||'none'}</span></div>${renderKMapHTML(r)}<h3 class="subsection-title">Truth table</h3><div class="table-scroll"><table><thead><tr>${r.vars.map(v=>`<th>${v}</th>`).join('')}<th>F</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${r.vars.map(v=>x.values[v]).join('</td><td>')}</td><td>${x.out===null?'X':x.out}</td></tr>`).join('')}</tbody></table></div><div class="live-logic-controls"><div><small>LIVE MAP INPUTS · TAP TO TOGGLE</small><div class="toolbar wrap-toolbar">${r.vars.map(v=>bitButton(v,live[v],`kmap-input-${v}`)).join('')}</div></div><div class="live-output-card"><small>MINIMIZED NETWORK OUTPUT</small><b class="${liveValue?'is-high':''}">F = ${liveValue}</b><span>Evaluated from the minimized equation</span></div></div>${panel('Gate-level circuit from minimized expression','Each product/sum term maps to actual inverter, AND and OR gate symbols connected by signal wires. Input values animate the active paths.',logicDiagram('K-map minimized function',r.vars,r.equation,'F',live))}`:'<p class="muted">Generate a map to see Gray-code cells, implicant coverage, simplified equation and the actual gate-level implementation.</p>'}`)} `;}
-function solveKmap(){const k=state.kmap,n=+k.n,max=2**n,parseList=(text)=>text.trim()?text.split(/[\s,]+/).filter(Boolean).map(Number):[];const mins=parseList(k.minterms),dont=parseList(k.dont),vars=String(k.labels||'').toUpperCase().replace(/[^A-Z]/g,'').split('');if(![2,3,4].includes(n))throw Error('Choose a 2-, 3- or 4-variable Karnaugh map.');if(vars.length!==n||new Set(vars).size!==vars.length)throw Error(`Enter exactly ${n} different variable letters from A–Z, for example ${'ABCD'.slice(0,n)} or WXYZ.`);if([...mins,...dont].some(x=>!Number.isInteger(x)||x<0||x>=max))throw Error(`Minterms and don’t-cares must be integers from 0 to ${max-1}.`);if(new Set(mins).size!==mins.length||new Set(dont).size!==dont.length)throw Error('Remove duplicate minterm or don’t-care values.');if(mins.some(x=>dont.includes(x)))throw Error('A value cannot be both a minterm and a don’t-care.');const zeros=Array.from({length:max},(_,i)=>i).filter(i=>!mins.includes(i)&&!dont.includes(i)),target=k.form==='POS'?zeros:mins,cubes=qmMinimize(target,dont,n),eq=k.form==='POS'?cubePOS(cubes,vars):cubeText(cubes,vars),rows=Array.from({length:max},(_,i)=>({index:i,values:Object.fromEntries(vars.map((v,j)=>[v,(i>>(n-j-1))&1])),out:mins.includes(i)?1:dont.includes(i)?null:0}));return{vars,n,mins,dont,zeros,cubes,equation:eq,form:k.form,rows};}
+function solveKmap(){const k=state.kmap,n=+k.n,max=2**n,parseList=(text)=>text.trim()?text.split(/[\s,]+/).filter(Boolean).map(Number):[];const mins=parseList(k.minterms),dont=parseList(k.dont),vars=String(k.labels||'').toUpperCase().replace(/[^A-Z]/g,'').split('');if(![2,3,4].includes(n))throw Error('Choose a 2-, 3- or 4-variable Karnaugh map.');if(vars.length!==n||new Set(vars).size!==vars.length)throw Error(`Enter exactly ${n} different variable letters from A–Z, for example ${'ABCD'.slice(0,n)} or WXYZ.`);if([...mins,...dont].some(x=>!Number.isInteger(x)||x<0||x>=max))throw Error(`Minterms and don’t-cares must be integers from 0 to ${max-1}.`);if(new Set(mins).size!==mins.length||new Set(dont).size!==dont.length)throw Error('Remove duplicate minterm or don’t-care values.');if(mins.some(x=>dont.includes(x)))throw Error('A value cannot be both a minterm and a don’t-care.');const zeros=Array.from({length:max},(_,i)=>i).filter(i=>!mins.includes(i)&&!dont.includes(i)),target=k.form==='POS'?zeros:mins,cubes=qmMinimize(target,dont,n),eq=k.form==='POS'?cubePOS(cubes,vars):cubeText(cubes,vars),rows=Array.from({length:max},(_,i)=>({index:i,values:Object.fromEntries(vars.map((v,j)=>[v,(i>>(n-j-1))&1])),out:mins.includes(i)?1:dont.includes(i)?null:0}));const ast=parseLogicExpression(eq);for(const row of rows)if(row.out!==null&&evalLogicAst(ast,row.values)!==row.out)throw Error(`Internal minimization check failed at minterm ${row.index}. No incorrect map was displayed.`);return{vars,n,mins,dont,zeros,cubes,equation:eq,form:k.form,rows};}
 function renderKMapHTML(r){const n=r.n,rowBits=n===2?1:n===3?1:2,colBits=n-rowBits,gray=[0,1,3,2],rr=2**rowBits,cc=2**colBits,rowLabels=gray.slice(0,rr).map(v=>v.toString(2).padStart(rowBits,'0')),colLabels=gray.slice(0,cc).map(v=>v.toString(2).padStart(colBits,'0'));return `<div class="kmap-heading"><span>${esc(r.vars.slice(0,rowBits).join(''))} / ${esc(r.vars.slice(rowBits).join(''))}</span>${colLabels.map(v=>`<b>${v}</b>`).join('')}</div><div class="kmap-wrap"><div class="kmap-row-labels">${rowLabels.map(v=>`<b>${v}</b>`).join('')}</div><div class="kmap-cells" style="grid-template-columns:repeat(${cc},minmax(54px,1fr))">${Array.from({length:rr},(_,ri)=>Array.from({length:cc},(_,ci)=>{const index=(gray[ri]<<colBits)|gray[ci],row=r.rows[index],groups=r.cubes.map((c,i)=>c.cover.includes(index)?i+1:null).filter(Boolean),grouped=r.form==='POS'?row.out===0:row.out===1;return `<div class="kmap-cell ${row.out===1?'one':row.out===null?'dontcare':''} ${groups.length&&grouped?'grouped-target':''}"><small>m${index}</small><b>${row.out===null?'X':row.out}</b>${groups.length?`<i>${groups.map(x=>'G'+x).join(',')}</i>`:''}</div>`;}).join('')).join('')}</div></div><div class="legend-row"><span><i class="legend-one"></i> Minterm = 1</span><span><i class="legend-x"></i> Don’t-care = X</span><span>Groups are listed in each covered cell.</span></div>`;}
 function combinationalEquations(type){const eq={
  'Half Adder':[['SUM','A ⊕ B',['A','B'],'A^B'],['CARRY','A·B',['A','B'],'A&B']],

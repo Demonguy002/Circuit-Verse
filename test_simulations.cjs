@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const source=fs.readFileSync(__dirname+'/src/app.js','utf8')+'\nglobalThis.__t={state,assemble,cpuStep,cpuRun,resetCPUState,bankerSafety,cycleInGraph,simulatePages,scheduleProcesses,SEQ_SPECS,sequentialRows,qmMinimize,cubeText,applySequential,petersonRequest,petersonRelease,processAction,solveExpression,parseLogicExpression,evalLogicAst};';
+const source=fs.readFileSync(__dirname+'/src/app.js','utf8')+'\nglobalThis.__t={state,assemble,cpuStep,cpuRun,resetCPUState,bankerSafety,cycleInGraph,simulatePages,scheduleProcesses,SEQ_SPECS,sequentialRows,qmMinimize,cubeText,applySequential,petersonRequest,petersonRelease,processAction,solveExpression,parseLogicExpression,evalLogicAst,solveKmap,renderKMapHTML};';
 const app={innerHTML:''},listeners={};
 const document={documentElement:{dataset:{}},querySelector(sel){return sel==='#app'?app:null;},addEventListener(type,fn){listeners[type]=fn;}};
 const localStorage={getItem(){return null;},setItem(){}};
@@ -32,3 +32,37 @@ for(const policy of ['FIFO','LRU','Optimal']){const r=t.simulatePages('1 2 3 1 4
 // scheduling sample
 for(const alg of ['FCFS','SJF','SRTF','RR','Priority (Non-preemptive)','Priority (Preemptive)']){const r=t.scheduleProcesses([{id:'P1',arrival:0,burst:5,priority:2},{id:'P2',arrival:1,burst:3,priority:1},{id:'P3',arrival:2,burst:4,priority:3}],alg,2);console.log(alg,r.metrics.map(x=>x.ct),r.avgWT.toFixed(2));assert.equal(r.metrics.length,3);assert(r.timeline.length>0);}
 console.log('ALL TARGETED TESTS PASSED');
+
+// Karnaugh-map minimization regression tests: exhaustive 2/3-variable maps,
+// plus deterministic 4-variable SOP/POS maps including don't-care conditions.
+function verifyKmap(n,labels,mins,dont,form){
+  Object.assign(t.state.kmap,{n,labels,minterms:mins.join(','),dont:dont.join(','),form});
+  const result=t.solveKmap(),ast=t.parseLogicExpression(result.equation);
+  for(const row of result.rows){
+    if(row.out!==null)assert.equal(t.evalLogicAst(ast,row.values),row.out,`K-map ${form} mismatch n=${n}, minterms=${mins}, dc=${dont}, row=${row.index}, eq=${result.equation}`);
+  }
+  const required=form==='SOP'?mins:result.zeros;
+  const covered=new Set(result.cubes.flatMap(c=>c.cover));
+  required.forEach(m=>assert(covered.has(m),`K-map ${form} failed to cover ${m}`));
+  result.cubes.forEach(c=>{const size=2**(n-c.literals);assert.equal(c.cover.length,size,'Implicant must be a power-of-two cube');});
+  return result;
+}
+for(let n=2;n<=3;n++){
+  for(let mask=0;mask<2**(2**n);mask++){
+    const mins=Array.from({length:2**n},(_,i)=>i).filter(i=>(mask>>i)&1);
+    verifyKmap(n,'WXYZ'.slice(0,n),mins,[],'SOP');
+    verifyKmap(n,'WXYZ'.slice(0,n),mins,[],'POS');
+  }
+}
+let seed=0xC1AC017;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed;}
+for(let test=0;test<300;test++){
+  const n=4,all=Array.from({length:16},(_,i)=>i),mins=[],dont=[];
+  all.forEach(i=>{const x=rand()%10;if(x<4)mins.push(i);else if(x<6)dont.push(i);});
+  verifyKmap(n,'WXYZ',mins,dont,'SOP');
+  verifyKmap(n,'WXYZ',mins,dont,'POS');
+}
+// Gray-code display order is canonical for a 4-variable map.
+const sample=verifyKmap(4,'WXYZ',[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],[],'SOP');
+assert(t.renderKMapHTML(sample).includes('<b>00</b>'));
+console.log('K-MAP EXHAUSTIVE + RANDOMIZED TESTS PASSED');
+
